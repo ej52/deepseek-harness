@@ -13,6 +13,13 @@ PORT="${DSH_PORT:-3080}"
 HOST="${DSH_HOST:-auto}"
 TRUSTED="${DSH_TRUSTED_HOSTS:-}"
 
+# Pin the pnpm content-addressable store to the DSH_HOME volume: profile
+# node_modules hard-link from it, so plugin installs survive container
+# recreation and never fight a store path that differs per environment
+# (ERR_PNPM_UNEXPECTED_STORE). A profile created outside the container must
+# be re-linked once with `pnpm install` in its directory.
+export npm_config_store_dir="${DSH_HOME}/pnpm-store"
+
 if [ "$HOST" = "auto" ]; then
   HOST="$(node -e '
     const nets = Object.values(require("node:os").networkInterfaces()).flat()

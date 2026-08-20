@@ -41,6 +41,15 @@ FROM node:${NODE_VERSION}-slim
 # not expose the landlock runner, and the agent's blast radius is the
 # container plus its mounted volumes. Do not port-publish to untrusted
 # networks; put an authenticating reverse proxy in front.
+# pnpm is required at runtime by `dsh plugin` (profile installs). Pin the
+# workspace's packageManager version: an unpinned/corepack pnpm drifts to the
+# latest release, and a profile created by another pnpm major fails with
+# ERR_PNPM_UNEXPECTED_STORE. The node-gyp toolchain covers profile plugins
+# with approved native build scripts (e.g. node-pty).
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends python3 make g++ \
+  && rm -rf /var/lib/apt/lists/* \
+  && npm install -g pnpm@11.7.0
 ENV DSH_HOME=/home/dsh/.dsh
 WORKDIR /workspace
 COPY --from=build /src /opt/dsh

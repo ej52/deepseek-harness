@@ -45,6 +45,26 @@ docker run -d --name dsh \
 `/workspace` is the agent's working directory — mount the project it should
 operate on.
 
+## Plugin installs (`dsh plugin add`)
+
+The runtime stage ships pnpm pinned to the workspace's `packageManager`
+version (11.7.0) plus the node-gyp toolchain (python3/make/g++) for profile
+plugins with approved native build scripts. An unpinned pnpm (e.g. corepack
+drifting to the latest release) breaks profiles created by another version.
+
+The pnpm content-addressable store is pinned to `$DSH_HOME/pnpm-store`
+(via `npm_config_store_dir` in the entrypoint) so profile `node_modules`
+hard-links survive container recreation.
+
+**Profiles created outside the container** (e.g. by a host checkout sharing
+the `DSH_HOME` volume) are linked from a different store and fail the first
+install with `ERR_PNPM_UNEXPECTED_STORE`. Re-link once:
+
+```sh
+docker exec -e npm_config_store_dir=/home/dsh/.dsh/pnpm-store <container> \
+  sh -c 'cd /home/dsh/.dsh/profiles/<name> && pnpm install --config.confirm-modules-purge=false'
+```
+
 ## Verified
 
 Against `dsh-v0.1.0-rc.8` with a TLS reverse proxy in front
@@ -53,6 +73,9 @@ Against `dsh-v0.1.0-rc.8` with a TLS reverse proxy in front
 - page load 200; privileged `settings.describe` 200; untrusted `Host` 403
 - the served client bundle carries the HTTPS-origin settings fix (gate 4)
 - boot refuses to start without `DSH_TRUSTED_HOSTS`
+- `dsh plugin add dsh-context --profile web` installs and reconciles the
+  profile manifest (after the one-time store re-link for a host-created
+  profile)
 
 ## Notes
 
