@@ -15,6 +15,7 @@ demand, so the fork stays clean for upstream syncs.
 | `apply.sh` | Idempotent apply: no-op if applied, plain `git apply`, then `git apply --3way` for context drift. Flags: `--auto` (hook mode, never fails the caller), `--no-build` (skip `pnpm run build`) |
 | `revert.sh` | Idempotent revert; fails loudly on a partially patched tree |
 | `sync-upstream.sh` | Full sync: revert → `git fetch upstream` + merge → `pnpm install` (if manifests moved) → re-apply → rebuild |
+| `docker/` | Pre-patched Docker image per upstream tag (`Dockerfile`, `entrypoint.sh`, README) — users run the image instead of patching a checkout |
 
 ## Usage
 
