@@ -407,6 +407,13 @@ export interface ConnectionConfig {
    * non-loopback (`0.0.0.0`) deployment must declare the names it is reached
    * by (the dsh CLI derives the machine's LAN IP literals itself). An entry
    * that is not a bare, canonical authority fails the plugin load.
+   *
+   * Fork-local posture: a declared authority is a full-access origin. The
+   * fence is a DNS-rebinding and cross-site defense, explicitly not
+   * authentication, so the configuration plane (settings, credentials, native
+   * dialogs, `llm.discoverModels`, preset management) answers for a trusted
+   * host exactly as it does for loopback. Keep the authorities reachable only
+   * from networks you trust.
    */
   trustedHosts?: string[]
   /** Maximum buffered JSON body for every `/api` request. */
@@ -414,7 +421,7 @@ export interface ConnectionConfig {
 }
 ```
 
-来源：[`packages/client/connection/src/index.ts:50`](../packages/client/connection/src/index.ts)
+来源：[`packages/client/connection/src/index.ts:51`](../packages/client/connection/src/index.ts)
 
 <a id="deepseek-aidsh-client-hmr"></a>
 

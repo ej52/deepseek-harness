@@ -1,7 +1,6 @@
-# Build context is local/lan; only the patch and the entrypoint enter the
-# image. The upstream source enters through the clone in the build stage, so
-# the image is reproducible from (UPSTREAM_TAG, lan.patch) alone.
+# Build context is local/lan; only the entrypoint enters the image. The fork
+# source enters through the clone in the build stage, so the image is
+# reproducible from FORK_REF alone.
 *
-!lan.patch
 !docker/Dockerfile
 !docker/entrypoint.sh

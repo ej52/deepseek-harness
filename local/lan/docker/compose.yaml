@@ -1,0 +1,53 @@
+# Reference deployment: two independent dsh instances from one image.
+#
+# Each container gets its own DSH_HOME named volume — settings, credentials,
+# sessions, profiles, and the pnpm store (and therefore plugin installs) are
+# independent per instance. The workspace mount is up to you: the same
+# directory for both, or one per instance.
+#
+# DSH_TRUSTED_HOSTS must list every Host authority clients send: the LAN IP
+# you dial and/or the domain your reverse proxy forwards. Port-less entries
+# match any port, so one value serves both instances' host ports.
+
+services:
+  dsh-1:
+    image: dsh-lan:LOCAL
+    container_name: dsh-1
+    ports:
+      - "3081:3080"
+    environment:
+      DSH_TRUSTED_HOSTS: "192.168.1.100,dsh.razode.co.za"
+    volumes:
+      - dsh-1-home:/home/dsh/.dsh
+      # Workspace is your choice — the same directory for both instances or
+      # one per instance:
+      # - ${DSH_WORKSPACE_1:-./workspace-1}:/workspace
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3080/').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 3s
+      start_period: 30s
+      retries: 3
+    restart: unless-stopped
+
+  dsh-2:
+    image: dsh-lan:LOCAL
+    container_name: dsh-2
+    ports:
+      - "3082:3080"
+    environment:
+      DSH_TRUSTED_HOSTS: "192.168.1.100,dsh.razode.co.za"
+    volumes:
+      - dsh-2-home:/home/dsh/.dsh
+      # - ${DSH_WORKSPACE_2:-./workspace-2}:/workspace
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3080/').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 3s
+      start_period: 30s
+      retries: 3
+    restart: unless-stopped
+
+volumes:
+  dsh-1-home:
+  dsh-2-home:

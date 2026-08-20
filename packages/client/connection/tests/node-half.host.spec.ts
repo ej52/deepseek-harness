@@ -12,10 +12,11 @@ import { RpcId, type ClientRequest } from '@deepseek-ai/dsh-host-apiproxy/api'
 import type { WebServer, WebRoute, WebUpgradeRoute } from '@deepseek-ai/dsh-host-webserver'
 import { API_PATH, apply, HOST_EVENTS_PATH, inject, MUX_EVENTS_PATH, type HostConnectionHandle } from '../src/index.ts'
 
-/** Structural webServer fake recording both route registries. */
+/** Structural webServer fake recording both route registries and the index taps. */
 function fakeHttpServer(
   routes: WebRoute[],
   upgrades: WebUpgradeRoute[],
+  taps: Array<(html: string) => string> = [],
 ): Pick<WebServer, 'register' | 'registerUpgrade' | 'tapIndex' | 'port'> {
   return {
     register(route) {
@@ -29,7 +30,10 @@ function fakeHttpServer(
       upgrades.push(route)
       return () => { upgrades.splice(upgrades.indexOf(route), 1) }
     },
-    tapIndex: () => () => {},
+    tapIndex(transform) {
+      taps.push(transform)
+      return () => { taps.splice(taps.indexOf(transform), 1) }
+    },
     port: 0,
   }
 }
@@ -77,16 +81,18 @@ function fakeResponse(): { response: ServerResponse; state: { status?: number; b
 async function mounted(config?: { trustedHosts?: string[] }): Promise<{
   routes: WebRoute[]
   upgrades: WebUpgradeRoute[]
+  taps: Array<(html: string) => string>
   dispose: () => Promise<void>
 }> {
   const ctx = new Context()
   const routes: WebRoute[] = []
   const upgrades: WebUpgradeRoute[] = []
-  ctx.provide('webServer', fakeHttpServer(routes, upgrades) as WebServer)
+  const taps: Array<(html: string) => string> = []
+  ctx.provide('webServer', fakeHttpServer(routes, upgrades, taps) as WebServer)
   ctx.provide('apiProxy', {} as unknown as ApiProxy)
   const fiber = ctx.plugin({ inject: [...inject], apply }, config)
   await fiber.await()
-  return { routes, upgrades, dispose: () => fiber.dispose() }
+  return { routes, upgrades, taps, dispose: () => fiber.dispose() }
 }
 
 describe('connection node half', () => {
@@ -125,6 +131,17 @@ describe('connection node half', () => {
     expect(upgrades).toHaveLength(0)
   })
 
+  it('taps the index page with the configured fence authorities and withdraws the tap with the fiber', async () => {
+    const { taps, dispose } = await mounted({ trustedHosts: ['harness.example', '192.168.1.5'] })
+    expect(taps).toHaveLength(1)
+    const page = '<html>\n  <head>\n    <title>DSH</title>\n  </head>\n</html>'
+    expect(taps[0]!(page)).toBe(
+      '<html>\n  <head>\n    <script>window.__DSH_TRUSTED_HOSTS__=["harness.example","192.168.1.5"]</script>\n    <title>DSH</title>\n  </head>\n</html>',
+    )
+    await dispose()
+    expect(taps).toHaveLength(0)
+  })
+
   it('requires WebSocket upgrade for network GETs to either event path', async () => {
     const { routes, dispose } = await mounted()
     for (const path of [MUX_EVENTS_PATH, HOST_EVENTS_PATH]) {
@@ -161,34 +178,35 @@ describe('connection node half', () => {
     await dispose()
   })
 
-  it('pins privileged methods to loopback even for a declared trusted authority', async () => {
+  it('passes every method, configuration included, for a declared trusted authority', async () => {
+    // Fork-local posture: a declared trusted host is a full-access origin.
+    // The fence stays a DNS-rebinding/cross-site defense, not authentication,
+    // so the configuration plane (settings, credentials, native dialogs, the
+    // host-fetch method, preset management) answers for a trusted host exactly
+    // as it does for loopback. The carrier 404 from the empty proxy proves the
+    // fence passed; an untrusted host still 403s on the same methods.
     const { routes, dispose } = await mounted({ trustedHosts: ['harness.example'] })
-    // The privileged set: native dialogs plus the whole settings/credential
-    // configuration plane, reads included, plus the one method that makes the
-    // host fetch a caller-chosen URL. The same declared authority reaches
-    // ordinary reads (carrier-level 404 from the empty proxy proves the fence
-    // passed), but each privileged method stays loopback-only and 403s.
     for (const method of [
       'host.pickDirectory', 'host.openPath',
       'settings.describe', 'settings.openDocument', 'settings.update', 'settings.replace', 'settings.mutate',
       'credentials.describe', 'credentials.set', 'credentials.unset',
       'llm.discoverModels',
-      // A composition names the plugins a session runs: reading one is
-      // reconnaissance, and copy/remove/openDocument manage the roster and
-      // drive the host desktop.
       'agentPreset.read', 'agentPreset.copy', 'agentPreset.openDocument', 'agentPreset.remove',
     ]) {
-      const denied = fakeResponse()
+      const trusted = fakeResponse()
       await routes[0]!.handler(
         fakeRequest({ host: 'harness.example' }, `${API_PATH}/${method}`),
-        denied.response,
+        trusted.response,
       )
-      expect(denied.state.status).toBe(403)
-      expect(denied.state.body).toBe('forbidden')
+      expect(trusted.state.status).toBe(404)
+      const untrusted = fakeResponse()
+      await routes[0]!.handler(
+        fakeRequest({ host: 'other.example' }, `${API_PATH}/${method}`),
+        untrusted.response,
+      )
+      expect(untrusted.state.status).toBe(403)
+      expect(untrusted.state.body).toBe('forbidden')
     }
-    const read = fakeResponse()
-    await routes[0]!.handler(fakeRequest({ host: 'harness.example' }), read.response)
-    expect(read.state.status).not.toBe(403)
     await dispose()
   })
 
@@ -453,37 +471,30 @@ describe('connection node half over a real HTTP server', () => {
     })
   }
 
-  it('answers a declared LAN authority with 403 on every configuration method, over real HTTP', async () => {
+  it('answers a declared trusted authority with 404 on every configuration method, over real HTTP', async () => {
     // The fence's input is a real IncomingMessage parsed by Node from the
     // wire, not a hand-assembled object: the Host header a LAN browser sends
-    // is exactly what decides loopback-only here, so the boundary is asserted
-    // against the parse the server actually performs.
+    // is exactly what decides access here, so the boundary is asserted
+    // against the parse the server actually performs. Fork-local posture: the
+    // declared authority is a full-access origin, configuration plane
+    // included (404 is the empty proxy's carrier answer — the fence passed);
+    // an untrusted host still 403s on the same methods.
     const { routes, dispose } = await mounted({ trustedHosts: ['harness.example'] })
     const { port, close } = await serve(routes)
     try {
-      // Reads are as privileged as writes: describe returns the exposed
-      // configuration, and credentials.describe probes arbitrary env-var names.
-      for (const method of [
+      const methods = [
         'settings.describe', 'settings.openDocument', 'settings.update', 'settings.replace', 'settings.mutate',
         'credentials.describe', 'credentials.set', 'credentials.unset',
         'host.pickDirectory', 'host.openPath',
-        // Carries a draft credential and turns the host into a fetcher for a
-        // URL the caller picked: an anonymous LAN caller must not reach it.
         'llm.discoverModels',
         'agentPreset.read', 'agentPreset.copy', 'agentPreset.openDocument', 'agentPreset.remove',
-      ]) {
-        expect([method, await call(port, method, 'harness.example')]).toEqual([method, 403])
-      }
-      // The model catalog stays reachable for the same authority: a LAN
-      // client's model picker needs it, and it carries no key or endpoint
-      // state (404 is the empty proxy's carrier answer — the fence passed).
-      // `agentPreset.list` joins the model catalog for the same reason: ids and
-      // trust only, and a LAN client's preset picker needs it. `select` is
-      // reachable too: `session.create` already takes an `agentPreset`, and the
-      // deployment's own default already carries bash, so pinning the switch
-      // would be a fence beside an open gate.
-      for (const method of ['llm.providers', 'llm.models', 'agentPreset.list', 'agentPreset.select']) {
+        'llm.providers', 'llm.models', 'agentPreset.list', 'agentPreset.select',
+      ]
+      for (const method of methods) {
         expect([method, await call(port, method, 'harness.example')]).toEqual([method, 404])
+      }
+      for (const method of methods) {
+        expect([method, await call(port, method, 'other.example')]).toEqual([method, 403])
       }
       // Loopback reaches everything, configuration included.
       expect(await call(port, 'settings.describe', `127.0.0.1:${String(port)}`)).toBe(404)

@@ -32,10 +32,7 @@ pre-commit:
       run: node_modules/.bin/tsx scripts/gen-third-party-notices.ts && git add THIRD_PARTY_NOTICES.md
 
     - name: whitespace (staged)
-      # local/lan/lan.patch is a generated unified diff: its blank-line
-      # context rows (a single space) read as trailing whitespace in the
-      # outer diff. Regenerate it with `git diff > local/lan/lan.patch`.
-      run: git diff --cached --check -- . ':(exclude)local/lan/lan.patch'
+      run: git diff --cached --check
 
     - name: vendor manifest guard
       run: scripts/check-vendor-manifest.sh
@@ -56,16 +53,3 @@ pre-push:
   jobs:
     - name: typecheck
       run: pnpm run typecheck
-
-# Fork-local: re-apply the LAN working-tree patch (local/lan/) after a sync
-# settles. --auto never fails the git operation; adaptation failures print
-# manual steps. See local/lan/README.md.
-post-merge:
-  jobs:
-    - name: lan patch (re-apply)
-      run: bash local/lan/apply.sh --auto
-
-post-rewrite:
-  jobs:
-    - name: lan patch (re-apply)
-      run: bash local/lan/apply.sh --auto

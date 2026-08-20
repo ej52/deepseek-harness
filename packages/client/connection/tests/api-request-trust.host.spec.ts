@@ -7,7 +7,18 @@ function request(headers: Record<string, string | undefined>): { headers: Record
   return { headers }
 }
 
+/** The fetch-shaped representation the HTTP bridge hands the carrier. */
+function fetchRequest(headers: Record<string, string>): { headers: Headers } {
+  return { headers: new Headers(headers) }
+}
+
 describe('isTrustedApiRequest', () => {
+  it('reads the same facts from a fetch Headers instance, the shape the HTTP bridge produces', () => {
+    expect(isTrustedApiRequest(fetchRequest({ host: '127.0.0.1:3080' }), [])).toBe(true)
+    expect(isTrustedApiRequest(fetchRequest({ host: 'harness.internal:3080', origin: 'http://harness.internal:3080' }), ['harness.internal'])).toBe(true)
+    expect(isTrustedApiRequest(fetchRequest({ host: 'harness.internal:3080' }), [])).toBe(false)
+  })
+
   it('holds markerless requests to the same Host fence — a plain-HTTP browser read carries no markers', () => {
     // Over plain HTTP a browser attaches neither Origin nor Fetch-Metadata to
     // reads (EventSource, images, navigations), so a rebound-origin GET is
